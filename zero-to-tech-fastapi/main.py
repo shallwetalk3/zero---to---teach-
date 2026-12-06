@@ -1,3 +1,6 @@
+import json
+from datetime import datetime, timezone
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -41,6 +44,24 @@ def score_label(score):
         return "中性"
 
 
+HISTORY_FILE = "history.json"
+
+
+def load_history():
+    try:
+        with open(HISTORY_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return []
+
+
+def save_record(record):
+    records = load_history()
+    records.append(record)
+    with open(HISTORY_FILE, "w", encoding="utf-8") as f:
+        json.dump(records, f, ensure_ascii=False, indent=2)
+
+
 @app.get("/api/profile")
 def get_profile():
     return profile
@@ -50,9 +71,19 @@ def get_profile():
 def analyze(req: AnalyzeRequest):
     text = req.text
     score = round(SnowNLP(text).sentiments, 2)
-    return {
+    result = {
         "text": text,
         "score": score,
         "label": score_label(score),
         "pinyin": " ".join(lazy_pinyin(text, style=Style.TONE)),
+        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
+    save_record(result)
+    return result
+
+
+@app.get("/api/history")
+def history():
+    records = load_history()
+    records.reverse()
+    return records[:10]
