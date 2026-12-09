@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
+import uuid
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from pypinyin import lazy_pinyin, Style
@@ -13,6 +14,7 @@ app = FastAPI()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:3000"],
+    allow_credentials=True,
     allow_methods=["GET", "POST"],
 )
 
@@ -31,8 +33,9 @@ profile = {
     },
 }
 
-
 init_db()
+
+
 class AnalyzeRequest(BaseModel):
     text: str = Field(min_length=1)
 
@@ -46,13 +49,32 @@ def score_label(score):
         return "中性"
 
 
+SESSION_COOKIE = "session_id"
+
+
+def get_session_id(request: Request, response: Response) -> str:
+    """有 cookie 就复用，没有就发一个新的。"""
+    sid = request.cookies.get(SESSION_COOKIE)
+    if not sid:
+        sid = uuid.uuid4().hex
+        response.set_cookie(
+            key=SESSION_COOKIE,
+            value=sid,
+            httponly=True,
+            samesite="lax",
+            max_age=60 * 60 * 24 * 30,
+        )
+    return sid
+
+
 @app.get("/api/profile")
 def get_profile():
     return profile
 
 
 @app.post("/api/analyze")
-def analyze(req: AnalyzeRequest):
+def analyze(req: AnalyzeRequest, request: Request, response: Response):
+    sid = get_session_id(request, response)
     text = req.text
     score = round(SnowNLP(text).sentiments, 2)
     result = {
@@ -62,10 +84,11 @@ def analyze(req: AnalyzeRequest):
         "pinyin": " ".join(lazy_pinyin(text, style=Style.TONE)),
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
-    save_record(result)
+    save_record(sid, result)
     return result
 
 
 @app.get("/api/history")
-def history():
-    return get_history(10)
+def history(request: Request, response: Response, limit: int = 10):
+    sid = get_session_id(request, response)
+    return get_history(sid, limit)
